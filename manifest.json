@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "store": "YutaPKG",
+  "packages": [
+    {
+      "id": "xemolink",
+      "name": "XeMoLink",
+      "category": "utilities",
+      "version": "1.0.0",
+      "description": "Homebrew feito pela comunidade que permite jogar online no PS4 desbloqueado",
+      "file": "pkg/utilities/XeMoLink.pkg",
+      "size": 6619136,
+      "sha256": "03e72e20596a33ead20a3388b58d4a65bcab2ee46453c7daf890b1a6088b3a02",
+      "platform": "PS4",
+      "authorized_distribution": true
+    }
+  ]
+}
