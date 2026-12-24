@@ -1,0 +1,36 @@
+name: YutaPKG - Importar pacote PKG
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_url:
+        description: "URL HTTPS direta do pacote PKG autorizado"
+        required: true
+        type: string
+      file_name:
+        description: "Nome do ficheiro, incluindo .pkg (ex.: exemplo.pkg)"
+        required: true
+        type: string
+      category:
+        description: "Categoria dentro de pkg/ (homebrew, utilities, apps)"
+        required: true
+        default: "homebrew"
+        type: choice
+        options:
+          - homebrew
+          - utilities
+          - apps
+      package_id:
+        description: "ID único do pacote (ex.: exemplo-homebrew-001)"
+        required: true
+        type: string
+      package_name:
+        description: "Nome apresentado na loja"
+        required: true
+        type: string
+      version:
+        description: "Versão do pacote"
+        required: true
+        default: "1.0.0"
+        type: string
+      description:
