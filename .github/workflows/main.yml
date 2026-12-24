@@ -34,3 +34,158 @@ on:
         default: "1.0.0"
         type: string
       description:
+        description: "Descrição curta"
+        required: true
+        default: "Pacote homebrew autorizado"
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: yutapkg-import-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  import-package:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Obter repositório (incluindo Git LFS)
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+          fetch-depth: 0
+
+      - name: Instalar Git LFS
+        run: |
+          git lfs install
+          git lfs track "*.pkg"
+          if [ -f .gitattributes ]; then
+            cat .gitattributes
+          fi
+
+      - name: Validar parâmetros
+        env:
+          SOURCE_URL: ${{ inputs.source_url }}
+          FILE_NAME: ${{ inputs.file_name }}
+          PACKAGE_ID: ${{ inputs.package_id }}
+        run: |
+          python - <<'PY'
+          import os, re, sys
+          from urllib.parse import urlparse
+
+          url = urlparse(os.environ["SOURCE_URL"])
+          filename = os.environ["FILE_NAME"]
+          package_id = os.environ["PACKAGE_ID"]
+
+          if url.scheme != "https" or not url.netloc:
+              sys.exit("ERRO: source_url tem de ser um URL HTTPS válido.")
+          if not filename.lower().endswith(".pkg"):
+              sys.exit("ERRO: file_name tem de terminar em .pkg.")
+          if not re.fullmatch(r"[A-Za-z0-9._-]+", filename):
+              sys.exit("ERRO: nome de ficheiro inválido.")
+          if not re.fullmatch(r"[A-Za-z0-9._-]+", package_id):
+              sys.exit("ERRO: package_id inválido.")
+          PY
+
+      - name: Descarregar pacote para pkg/
+        env:
+          SOURCE_URL: ${{ inputs.source_url }}
+          FILE_NAME: ${{ inputs.file_name }}
+          CATEGORY: ${{ inputs.category }}
+        run: |
+          set -euo pipefail
+          mkdir -p "pkg/${CATEGORY}"
+          curl --fail --location --retry 5 --retry-all-errors \
+            --connect-timeout 30 \
+            --output "pkg/${CATEGORY}/${FILE_NAME}" \
+            "$SOURCE_URL"
+          test -s "pkg/${CATEGORY}/${FILE_NAME}"
+
+      - name: Calcular tamanho e SHA-256 e atualizar manifest.json
+        env:
+          FILE_NAME: ${{ inputs.file_name }}
+          CATEGORY: ${{ inputs.category }}
+          PACKAGE_ID: ${{ inputs.package_id }}
+          PACKAGE_NAME: ${{ inputs.package_name }}
+          VERSION: ${{ inputs.version }}
+          DESCRIPTION: ${{ inputs.description }}
+        run: |
+          python - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+
+          category = os.environ["CATEGORY"]
+          file_path = Path("pkg") / category / os.environ["FILE_NAME"]
+          digest = hashlib.sha256()
+          size = 0
+
+          with file_path.open("rb") as f:
+              for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                  size += len(chunk)
+                  digest.update(chunk)
+
+          manifest_path = Path("manifest.json")
+          if manifest_path.exists():
+              manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          else:
+              manifest = {
+                  "schema_version": 1,
+                  "store": "YutaPKG",
+                  "packages": []
+              }
+
+          manifest.setdefault("schema_version", 1)
+          manifest.setdefault("store", "YutaPKG")
+          manifest.setdefault("packages", [])
+
+          package_id = os.environ["PACKAGE_ID"]
+          entry = {
+              "id": package_id,
+              "name": os.environ["PACKAGE_NAME"],
+              "category": category,
+              "version": os.environ["VERSION"],
+              "description": os.environ["DESCRIPTION"],
+              "file": file_path.as_posix(),
+              "size": size,
+              "sha256": digest.hexdigest(),
+              "platform": "PS4",
+              "authorized_distribution": True
+          }
+
+          packages = manifest["packages"]
+          manifest["packages"] = [
+              p for p in packages if p.get("id") != package_id
+          ]
+          manifest["packages"].append(entry)
+          manifest_path.write_text(
+              json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+              encoding="utf-8"
+          )
+
+          print(f"Ficheiro: {file_path}")
+          print(f"Tamanho: {size} bytes")
+          print(f"SHA-256: {digest.hexdigest()}")
+          PY
+
+      - name: Guardar alterações no GitHub
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .gitattributes manifest.json "pkg/"
+          if git diff --cached --quiet; then
+            echo "Não existem alterações para guardar."
+            exit 0
+          fi
+          git commit -m "YutaPKG: importar pacote ${{ inputs.package_id }}"
+          git push
+
+      - name: Resumo da importação
+        run: |
+          echo "## YutaPKG: pacote importado" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Categoria: \`${{ inputs.category }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Ficheiro: \`${{ inputs.file_name }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Manifesto atualizado: \`manifest.json\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- O catálogo deverá sincronizar o manifesto para mostrar o pacote." >> "$GITHUB_STEP_SUMMARY"
